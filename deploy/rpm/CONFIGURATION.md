@@ -157,6 +157,7 @@ across package upgrades.
 | `OPENSHELL_SERVER_PORT` | `8080` | Port for the gRPC/HTTP API |
 | `OPENSHELL_HEALTH_PORT` | `0` (disabled) | Port for unauthenticated health endpoints (`/healthz`, `/readyz`). Set to a non-zero value to enable. |
 | `OPENSHELL_METRICS_PORT` | `0` (disabled) | Port for Prometheus metrics (`/metrics`). Set to a non-zero value to enable. |
+| `OPENSHELL_READINESS_DB_TIMEOUT_SECS` | `1` | Timeout in seconds for database readiness probes used by `/readyz` and `/health`. |
 | `OPENSHELL_LOG_LEVEL` | `info` | Log level: `trace`, `debug`, `info`, `warn`, `error` |
 | `OPENSHELL_DRIVERS` | `podman` | Compute driver (`podman`, `docker`, `kubernetes`) |
 | `OPENSHELL_DB_URL` | `sqlite://$XDG_STATE_HOME/openshell/gateway.db` | SQLite database URL for state persistence |

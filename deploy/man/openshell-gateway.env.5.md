@@ -64,6 +64,10 @@ the SSH handshake secret).
 :   Port for Prometheus metrics endpoint (/metrics). Set to a
     non-zero value to enable a dedicated metrics listener.
 
+**OPENSHELL_READINESS_DB_TIMEOUT_SECS** (default: 1)
+:   Timeout in seconds for database readiness probes used by **/readyz**
+    and **/health**.
+
 **OPENSHELL_LOG_LEVEL** (default: info)
 :   Log verbosity: **trace**, **debug**, **info**, **warn**, **error**.
 

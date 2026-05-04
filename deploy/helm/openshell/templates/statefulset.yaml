@@ -61,6 +61,8 @@ spec:
             - {{ .Values.server.logLevel }}
             - --db-url
             - {{ .Values.server.dbUrl | quote }}
+            - --readiness-db-timeout-secs
+            - {{ .Values.server.readinessDbTimeoutSecs | quote }}
           env:
             - name: OPENSHELL_SANDBOX_NAMESPACE
               value: {{ include "openshell.sandboxNamespace" . | quote }}

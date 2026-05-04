@@ -48,6 +48,10 @@ gRPC and HTTP, secured by mutual TLS (mTLS) by default.
 :   Port for Prometheus metrics (/metrics). Set to 0 to disable.
     Default: **0**. Environment: **OPENSHELL_METRICS_PORT**.
 
+**--readiness-db-timeout-secs** *SECONDS*
+:   Timeout for database readiness probes on **/readyz** and **/health**.
+    Default: **1**. Environment: **OPENSHELL_READINESS_DB_TIMEOUT_SECS**.
+
 **--log-level** *LEVEL*
 :   Log level: trace, debug, info, warn, error. Default: **info**.
     Environment: **OPENSHELL_LOG_LEVEL**.

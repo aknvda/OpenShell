@@ -7,8 +7,8 @@ use clap::{ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 use miette::{IntoDiagnostic, Result};
 use openshell_core::ComputeDriverKind;
 use openshell_core::config::{
-    DEFAULT_DOCKER_NETWORK_NAME, DEFAULT_SERVER_PORT, DEFAULT_SSH_HANDSHAKE_SKEW_SECS,
-    DEFAULT_SSH_PORT,
+    DEFAULT_DOCKER_NETWORK_NAME, DEFAULT_READINESS_DATABASE_TIMEOUT_SECS, DEFAULT_SERVER_PORT,
+    DEFAULT_SSH_HANDSHAKE_SKEW_SECS, DEFAULT_SSH_PORT,
 };
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -61,6 +61,15 @@ struct RunArgs {
     /// Set to 0 to disable the dedicated metrics listener.
     #[arg(long, default_value_t = 0, env = "OPENSHELL_METRICS_PORT")]
     metrics_port: u16,
+
+    /// Timeout in seconds for database readiness probes (`/readyz`, `/health`).
+    #[arg(
+        long,
+        default_value_t = DEFAULT_READINESS_DATABASE_TIMEOUT_SECS,
+        env = "OPENSHELL_READINESS_DB_TIMEOUT_SECS",
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    readiness_db_timeout_secs: u64,
 
     /// Log level (trace, debug, info, warn, error).
     #[arg(long, default_value = "info", env = "OPENSHELL_LOG_LEVEL")]
@@ -413,6 +422,7 @@ async fn run_from_args(args: RunArgs) -> Result<()> {
         .with_ssh_gateway_port(args.ssh_gateway_port)
         .with_sandbox_ssh_port(args.sandbox_ssh_port)
         .with_ssh_handshake_skew_secs(args.ssh_handshake_skew_secs)
+        .with_readiness_database_timeout_secs(args.readiness_db_timeout_secs)
         .with_server_sans(args.server_sans)
         .with_loopback_service_http(args.enable_loopback_service_http);
 
@@ -577,6 +587,35 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cli.run.bind_address, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+
+    #[test]
+    fn command_parses_readiness_db_timeout_from_flag() {
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = EnvVarGuard::remove("OPENSHELL_READINESS_DB_TIMEOUT_SECS");
+        let cli = Cli::try_parse_from([
+            "openshell-gateway",
+            "--db-url",
+            "sqlite::memory:",
+            "--readiness-db-timeout-secs",
+            "9",
+        ])
+        .unwrap();
+        assert_eq!(cli.run.readiness_db_timeout_secs, 9);
+    }
+
+    #[test]
+    fn command_reads_readiness_db_timeout_from_env() {
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = EnvVarGuard::set("OPENSHELL_READINESS_DB_TIMEOUT_SECS", "11");
+
+        let cli =
+            Cli::try_parse_from(["openshell-gateway", "--db-url", "sqlite::memory:"]).unwrap();
+        assert_eq!(cli.run.readiness_db_timeout_secs, 11);
     }
 
     #[test]

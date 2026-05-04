@@ -130,6 +130,8 @@ openshell status
 openshell gateway info
 ```
 
+Gateways expose `/healthz` as a liveness signal and `/readyz` as a dependency-aware readiness signal. `/readyz` checks database connectivity and reports unhealthy when the probe exceeds the configured timeout. Tune that timeout with `--readiness-db-timeout-secs` or `OPENSHELL_READINESS_DB_TIMEOUT_SECS` when you need a slower or stricter readiness window.
+
 For Docker-backed local gateways, inspect Docker and the gateway process or container started by your local workflow:
 
 ```shell

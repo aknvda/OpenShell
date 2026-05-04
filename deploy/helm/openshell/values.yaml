@@ -72,7 +72,7 @@ probes:
   readiness:
     initialDelaySeconds: 1
     periodSeconds: 2
-    timeoutSeconds: 1
+    timeoutSeconds: 2
     failureThreshold: 3
 
 resources: {}
@@ -90,6 +90,10 @@ server:
   # namespace (.Release.Namespace) when left empty.
   sandboxNamespace: ""
   dbUrl: "sqlite:/var/openshell/openshell.db"
+  # Database readiness timeout in seconds used by /readyz and /health.
+  # Keep this lower than probes.readiness.timeoutSeconds so the gateway can
+  # return a readiness decision before Kubernetes times out the probe.
+  readinessDbTimeoutSecs: 1
   sandboxImage: "ghcr.io/nvidia/openshell-community/sandboxes/base:latest"
   # Kubernetes imagePullPolicy for sandbox pods.  Empty = Kubernetes default
   # (Always for :latest, IfNotPresent otherwise).  Set to "Always" for dev

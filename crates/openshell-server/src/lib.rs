@@ -54,7 +54,7 @@ pub use grpc::OpenShellService;
 pub use http::{health_router, http_router, metrics_router, service_http_router};
 pub use multiplex::{MultiplexService, MultiplexedService};
 use openshell_driver_kubernetes::KubernetesComputeConfig;
-use persistence::Store;
+pub use persistence::Store;
 use sandbox_index::SandboxIndex;
 use sandbox_watch::SandboxWatchBus;
 pub use tls::TlsAcceptor;
@@ -158,6 +158,11 @@ pub async fn run_server(
     if database_url.is_empty() {
         return Err(Error::config("database_url is required"));
     }
+    if config.readiness_database_timeout_secs == 0 {
+        return Err(Error::config(
+            "readiness_database_timeout_secs must be greater than 0",
+        ));
+    }
     let driver = configured_compute_driver(&config)?;
     if config.ssh_handshake_secret.is_empty()
         && !matches!(driver, ComputeDriverKind::Docker | ComputeDriverKind::Vm)
@@ -249,8 +254,15 @@ pub async fn run_server(
             ))
         })?;
         info!(address = %health_bind_address, "Health server listening");
+        let health_store = store.clone();
+        let readiness_db_timeout = Duration::from_secs(config.readiness_database_timeout_secs);
         tokio::spawn(async move {
-            if let Err(e) = axum::serve(health_listener, health_router().into_make_service()).await
+            if let Err(e) = axum::serve(
+                health_listener,
+                http::health_router_with_readiness_timeout(health_store, readiness_db_timeout)
+                    .into_make_service(),
+            )
+            .await
             {
                 error!("Health server error: {e}");
             }

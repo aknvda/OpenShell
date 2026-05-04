@@ -30,6 +30,9 @@ pub const DEFAULT_STOP_TIMEOUT_SECS: u32 = 10;
 /// Default allowed clock skew for SSH handshake validation, in seconds.
 pub const DEFAULT_SSH_HANDSHAKE_SKEW_SECS: u64 = 300;
 
+/// Default timeout for gateway DB readiness probes, in seconds.
+pub const DEFAULT_READINESS_DATABASE_TIMEOUT_SECS: u64 = 1;
+
 /// Default Podman bridge network name.
 pub const DEFAULT_NETWORK_NAME: &str = "openshell";
 
@@ -196,6 +199,13 @@ pub struct Config {
     /// When `None`, the dedicated metrics listener is disabled.
     #[serde(default)]
     pub metrics_bind_address: Option<SocketAddr>,
+
+    /// Timeout for database readiness probes, in seconds.
+    ///
+    /// Used by `/readyz` (and `/health`, which aliases readiness) to bound
+    /// `Store::ping` checks before returning an unhealthy dependency status.
+    #[serde(default = "default_readiness_database_timeout_secs")]
+    pub readiness_database_timeout_secs: u64,
 
     /// Additional bind addresses that serve the same multiplexed gRPC/HTTP
     /// surface as `bind_address`.
@@ -415,6 +425,7 @@ impl Config {
             bind_address: default_bind_address(),
             health_bind_address: None,
             metrics_bind_address: None,
+            readiness_database_timeout_secs: default_readiness_database_timeout_secs(),
             extra_bind_addresses: Vec::new(),
             log_level: default_log_level(),
             tls,
@@ -455,6 +466,13 @@ impl Config {
     #[must_use]
     pub const fn with_metrics_bind_address(mut self, addr: SocketAddr) -> Self {
         self.metrics_bind_address = Some(addr);
+        self
+    }
+
+    /// Set the database readiness probe timeout in seconds.
+    #[must_use]
+    pub const fn with_readiness_database_timeout_secs(mut self, secs: u64) -> Self {
+        self.readiness_database_timeout_secs = secs;
         self
     }
 
@@ -711,6 +729,10 @@ const fn default_ssh_handshake_skew_secs() -> u64 {
     DEFAULT_SSH_HANDSHAKE_SKEW_SECS
 }
 
+const fn default_readiness_database_timeout_secs() -> u64 {
+    DEFAULT_READINESS_DATABASE_TIMEOUT_SECS
+}
+
 const fn default_ssh_session_ttl_secs() -> u64 {
     86400 // 24 hours
 }
@@ -765,6 +787,15 @@ mod tests {
     }
 
     #[test]
+    fn config_new_sets_default_readiness_database_timeout() {
+        let cfg = Config::new(None);
+        assert_eq!(
+            cfg.readiness_database_timeout_secs,
+            super::DEFAULT_READINESS_DATABASE_TIMEOUT_SECS
+        );
+    }
+
+    #[test]
     fn service_routing_allows_loopback_plaintext_http_by_default() {
         let cfg = Config::new(None);
         assert_eq!(
@@ -815,6 +846,12 @@ mod tests {
         let addr: SocketAddr = "0.0.0.0:9090".parse().expect("valid address");
         let cfg = Config::new(None).with_health_bind_address(addr);
         assert_eq!(cfg.health_bind_address, Some(addr));
+    }
+
+    #[test]
+    fn config_with_readiness_database_timeout_sets_value() {
+        let cfg = Config::new(None).with_readiness_database_timeout_secs(9);
+        assert_eq!(cfg.readiness_database_timeout_secs, 9);
     }
 
     #[test]

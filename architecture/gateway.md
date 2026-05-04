@@ -33,6 +33,11 @@ health, metrics, or tunnel routes. The plaintext service router also rejects
 browser requests whose Fetch Metadata, Origin, or Referer headers indicate a
 cross-origin or sibling-subdomain request.
 
+Dedicated health listeners expose `/healthz` (process liveness only) and
+`/readyz` (dependency-aware readiness). Readiness probes include a bounded DB
+connectivity check with a configurable timeout so operators can tune pod
+eviction sensitivity without changing liveness behavior.
+
 Supported auth modes:
 
 | Mode | Use |

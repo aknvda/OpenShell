@@ -53,6 +53,13 @@ See [`values.yaml`](values.yaml) for configurable values. Selected overlays:
 - [`ci/values-cert-manager.yaml`](ci/values-cert-manager.yaml) — cert-manager integration
 - [`ci/values-keycloak.yaml`](ci/values-keycloak.yaml) — Keycloak OIDC integration
 
+Readiness timeout tuning is split across two values:
+
+- `server.readinessDbTimeoutSecs` configures the gateway's internal DB readiness timeout for `/readyz`.
+- `probes.readiness.timeoutSeconds` configures the Kubernetes probe request timeout.
+
+Keep `server.readinessDbTimeoutSecs` lower than `probes.readiness.timeoutSeconds`.
+
 ## PKI bootstrap
 
 By default, a pre-install/pre-upgrade hook Job runs `openshell-gateway generate-certs`
