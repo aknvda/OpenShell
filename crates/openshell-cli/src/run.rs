@@ -32,11 +32,11 @@ use openshell_core::proto::{
     GetClusterInferenceRequest, GetDraftHistoryRequest, GetDraftPolicyRequest,
     GetGatewayConfigRequest, GetProviderProfileRequest, GetProviderRequest,
     GetSandboxConfigRequest, GetSandboxLogsRequest, GetSandboxPolicyStatusRequest,
-    GetSandboxRequest, GetServiceRequest, HealthRequest, ImportProviderProfilesRequest,
+    GetSandboxRequest, GetServiceRequest, GpuSpec, HealthRequest, ImportProviderProfilesRequest,
     LintProviderProfilesRequest, ListProviderProfilesRequest, ListProvidersRequest,
     ListSandboxPoliciesRequest, ListSandboxProvidersRequest, ListSandboxesRequest,
-    ListServicesRequest, PolicySource, PolicyStatus, Provider, ProviderProfile,
-    ProviderProfileDiagnostic, ProviderProfileImportItem, RejectDraftChunkRequest,
+    ListServicesRequest, PlacementRequirements, PolicySource, PolicyStatus, Provider,
+    ProviderProfile, ProviderProfileDiagnostic, ProviderProfileImportItem, RejectDraftChunkRequest,
     RevokeSshSessionRequest, Sandbox, SandboxPhase, SandboxPolicy, SandboxSpec, SandboxTemplate,
     ServiceEndpointResponse, SetClusterInferenceRequest, SettingScope, SettingValue,
     TcpForwardFrame, TcpForwardInit, TcpRelayTarget, UpdateConfigRequest, UpdateProviderRequest,
@@ -1538,8 +1538,7 @@ pub async fn sandbox_create(
 
     let request = CreateSandboxRequest {
         spec: Some(SandboxSpec {
-            gpu: requested_gpu,
-            gpu_device: gpu_device.unwrap_or_default().to_string(),
+            placement: placement_requirements_from_cli(requested_gpu, gpu_device),
             policy,
             providers: configured_providers,
             template,
@@ -1969,6 +1968,20 @@ pub async fn sandbox_create(
             "sandbox provisioning stream ended before reaching terminal phase"
         )),
     }
+}
+
+fn placement_requirements_from_cli(
+    requested_gpu: bool,
+    gpu_device: Option<&str>,
+) -> Option<PlacementRequirements> {
+    requested_gpu.then(|| PlacementRequirements {
+        gpu: Some(GpuSpec {
+            device_id: gpu_device
+                .filter(|device_id| !device_id.is_empty())
+                .map(|device_id| vec![device_id.to_string()])
+                .unwrap_or_default(),
+        }),
+    })
 }
 
 /// Resolved source for the `--from` flag on `sandbox create`.
@@ -6017,9 +6030,10 @@ mod tests {
         gateway_env_override_warning, gateway_select_with, gateway_type_label, git_sync_files,
         http_health_check, image_requests_gpu, import_local_package_mtls_bundle,
         inferred_provider_type, package_managed_tls_dirs, parse_cli_setting_value,
-        parse_credential_pairs, plaintext_gateway_is_remote, provisioning_timeout_message,
-        ready_false_condition_message, resolve_from, sandbox_should_persist,
-        service_expose_status_error, service_url_for_gateway,
+        parse_credential_pairs, placement_requirements_from_cli, plaintext_gateway_is_remote,
+        provisioning_timeout_message, ready_false_condition_message, resolve_from,
+        sandbox_should_persist, service_expose_status_error, service_url_for_gateway,
+        source_requests_gpu,
     };
     use crate::TEST_ENV_LOCK;
     use hyper::StatusCode;
@@ -6294,6 +6308,35 @@ mod tests {
                 "did not expect GPU detection for {image}"
             );
         }
+    }
+
+    #[test]
+    fn source_requests_gpu_detects_known_community_gpu_name() {
+        assert!(source_requests_gpu("nvidia-gpu"));
+        assert!(!source_requests_gpu("base"));
+    }
+
+    #[test]
+    fn placement_requirements_from_cli_uses_presence_with_empty_device_ids_for_default_gpu() {
+        let request = placement_requirements_from_cli(true, None)
+            .expect("placement requirements should be present");
+        let gpu = request.gpu.expect("gpu request should be present");
+
+        assert!(gpu.device_id.is_empty());
+    }
+
+    #[test]
+    fn placement_requirements_from_cli_maps_gpu_device_to_one_device_id() {
+        let request = placement_requirements_from_cli(true, Some("0000:2d:00.0"))
+            .expect("placement requirements should be present");
+        let gpu = request.gpu.expect("gpu request should be present");
+
+        assert_eq!(gpu.device_id, vec!["0000:2d:00.0"]);
+    }
+
+    #[test]
+    fn placement_requirements_from_cli_omits_placement_when_not_requested() {
+        assert!(placement_requirements_from_cli(false, Some("0")).is_none());
     }
 
     #[test]
