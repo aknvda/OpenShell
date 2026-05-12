@@ -427,6 +427,10 @@ openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
 cd "${ROOT}"
 
 HOST_PORT=$(e2e_pick_port)
+HEALTH_PORT=$(e2e_pick_port)
+while [ "${HEALTH_PORT}" = "${HOST_PORT}" ]; do
+  HEALTH_PORT=$(e2e_pick_port)
+done
 STATE_DIR="${WORKDIR}/state"
 mkdir -p "${STATE_DIR}"
 
@@ -441,16 +445,18 @@ export OPENSHELL_E2E_NETWORK_NAME="${DOCKER_NETWORK_NAME}"
 export OPENSHELL_E2E_SANDBOX_NAMESPACE="${E2E_NAMESPACE}"
 export OPENSHELL_E2E_DRIVER="docker"
 export OPENSHELL_E2E_CONTAINER_ENGINE="docker"
+export OPENSHELL_E2E_HEALTH_PORT="${HEALTH_PORT}"
 if connect_current_container_to_docker_network "${DOCKER_NETWORK_NAME}"; then
   echo "Connected CI job container to Docker network ${DOCKER_NETWORK_NAME} (${GATEWAY_HOST_ALIAS_IP})."
 else
   GATEWAY_HOST_ALIAS_IP=""
 fi
 
-echo "Starting openshell-gateway on port ${HOST_PORT} (namespace: ${E2E_NAMESPACE})..."
+echo "Starting openshell-gateway on port ${HOST_PORT} (health ${HEALTH_PORT}, namespace: ${E2E_NAMESPACE})..."
 GATEWAY_ARGS=(
   --bind-address 0.0.0.0 \
   --port "${HOST_PORT}" \
+  --health-port "${HEALTH_PORT}" \
   --drivers docker \
   --sandbox-namespace "${E2E_NAMESPACE}" \
   --docker-network-name "${DOCKER_NETWORK_NAME}" \
