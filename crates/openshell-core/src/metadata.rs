@@ -7,7 +7,7 @@
 
 use crate::proto::{
     InferenceRoute, ObjectForTest, Provider, Sandbox, ServiceEndpoint, SshSession,
-    StoredProviderProfile,
+    StoredProviderCredentialRefreshState, StoredProviderProfile,
 };
 use std::collections::HashMap;
 
@@ -78,6 +78,25 @@ impl ObjectName for StoredProviderProfile {
 }
 
 impl ObjectLabels for StoredProviderProfile {
+    fn object_labels(&self) -> Option<HashMap<String, String>> {
+        self.metadata.as_ref().map(|m| m.labels.clone())
+    }
+}
+
+// Implementations for StoredProviderCredentialRefreshState
+impl ObjectId for StoredProviderCredentialRefreshState {
+    fn object_id(&self) -> &str {
+        self.metadata.as_ref().map_or("", |m| m.id.as_str())
+    }
+}
+
+impl ObjectName for StoredProviderCredentialRefreshState {
+    fn object_name(&self) -> &str {
+        self.metadata.as_ref().map_or("", |m| m.name.as_str())
+    }
+}
+
+impl ObjectLabels for StoredProviderCredentialRefreshState {
     fn object_labels(&self) -> Option<HashMap<String, String>> {
         self.metadata.as_ref().map(|m| m.labels.clone())
     }
