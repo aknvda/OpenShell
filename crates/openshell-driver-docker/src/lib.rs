@@ -336,6 +336,21 @@ impl DockerComputeDriver {
     }
 
     fn validate_gpu_request(gpu: Option<&GpuSpec>, supports_gpu: bool) -> Result<(), Status> {
+        if let Some(gpu) = gpu {
+            if gpu.count == Some(0) {
+                return Err(Status::invalid_argument("gpu.count must be greater than 0"));
+            }
+            if gpu.count.is_some() && !gpu.device_id.is_empty() {
+                return Err(Status::invalid_argument(
+                    "gpu.count is mutually exclusive with gpu.device_id",
+                ));
+            }
+            if gpu.count.is_some() {
+                return Err(Status::invalid_argument(
+                    "docker compute driver does not support GPU count requests",
+                ));
+            }
+        }
         if gpu.is_some() && !supports_gpu {
             return Err(Status::failed_precondition(
                 "docker GPU sandboxes require Docker CDI support. Enable CDI on the Docker daemon, then restart the OpenShell gateway/server so GPU capability is detected.",
@@ -1006,7 +1021,7 @@ fn build_container_create_body(
                     .as_ref()
                     .and_then(|placement| placement.gpu.as_ref()),
             ),
-            mounts: Some(build_mounts(config)),
+            binds: Some(build_binds(config)),
             restart_policy: Some(RestartPolicy {
                 name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
                 maximum_retry_count: None,

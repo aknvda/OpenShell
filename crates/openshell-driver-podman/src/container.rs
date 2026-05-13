@@ -692,53 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn container_spec_omits_devices_without_gpu_request() {
-        let sandbox = test_sandbox("test-id", "test-name");
-        let config = test_config();
-        let spec = build_container_spec(&sandbox, &config);
-
-        assert!(spec.get("devices").is_none());
-    }
-
-    #[test]
-    fn container_spec_maps_empty_gpu_request_to_all_cdi_device() {
-        use openshell_core::config::CDI_GPU_DEVICE_ALL;
-        use openshell_core::proto::compute::v1::DriverSandboxSpec;
-
-        let mut sandbox = test_sandbox("test-id", "test-name");
-        sandbox.spec = Some(DriverSandboxSpec {
-            gpu: true,
-            ..Default::default()
-        });
-        let config = test_config();
-        let spec = build_container_spec(&sandbox, &config);
-
-        assert_eq!(
-            spec["devices"][0]["path"].as_str(),
-            Some(CDI_GPU_DEVICE_ALL)
-        );
-    }
-
-    #[test]
-    fn container_spec_passes_explicit_cdi_device_id_through() {
-        use openshell_core::proto::compute::v1::DriverSandboxSpec;
-
-        let mut sandbox = test_sandbox("test-id", "test-name");
-        sandbox.spec = Some(DriverSandboxSpec {
-            gpu: true,
-            gpu_device: "nvidia.com/gpu=0".to_string(),
-            ..Default::default()
-        });
-        let config = test_config();
-        let spec = build_container_spec(&sandbox, &config);
-
-        assert_eq!(
-            spec["devices"][0]["path"].as_str(),
-            Some("nvidia.com/gpu=0")
-        );
-    }
-
-    #[test]
     fn container_spec_includes_required_capabilities() {
         let sandbox = test_sandbox("test-id", "test-name");
         let config = test_config();
@@ -805,7 +758,10 @@ mod tests {
         let mut sandbox = test_sandbox("test-id", "test-name");
         sandbox.spec = Some(DriverSandboxSpec {
             placement: Some(PlacementRequirements {
-                gpu: Some(GpuSpec { device_id: vec![] }),
+                gpu: Some(GpuSpec {
+                    device_id: vec![],
+                    count: None,
+                }),
             }),
             ..Default::default()
         });
@@ -832,6 +788,7 @@ mod tests {
                         "nvidia.com/gpu=0".to_string(),
                         "nvidia.com/gpu=1".to_string(),
                     ],
+                    count: None,
                 }),
             }),
             ..Default::default()

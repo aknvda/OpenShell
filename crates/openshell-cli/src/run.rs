@@ -1468,6 +1468,7 @@ pub async fn sandbox_create(
     keep: bool,
     gpu: bool,
     gpu_device: Option<&str>,
+    gpu_count: Option<u32>,
     editor: Option<Editor>,
     providers: &[String],
     policy: Option<&str>,
@@ -1518,7 +1519,8 @@ pub async fn sandbox_create(
         }
         None => None,
     };
-    let requested_gpu = gpu || image.as_deref().is_some_and(image_requests_gpu);
+    let requested_gpu =
+        gpu || gpu_count.is_some() || image.as_deref().is_some_and(image_requests_gpu);
 
     let inferred_types: Vec<String> = inferred_provider_type(command).into_iter().collect();
     let configured_providers = ensure_required_providers(
@@ -1538,7 +1540,7 @@ pub async fn sandbox_create(
 
     let request = CreateSandboxRequest {
         spec: Some(SandboxSpec {
-            placement: placement_requirements_from_cli(requested_gpu, gpu_device),
+            placement: placement_requirements_from_cli(requested_gpu, gpu_device, gpu_count),
             policy,
             providers: configured_providers,
             template,
@@ -1973,13 +1975,20 @@ pub async fn sandbox_create(
 fn placement_requirements_from_cli(
     requested_gpu: bool,
     gpu_device: Option<&str>,
+    gpu_count: Option<u32>,
 ) -> Option<PlacementRequirements> {
+    let requested_gpu = requested_gpu || gpu_count.is_some();
     requested_gpu.then(|| PlacementRequirements {
         gpu: Some(GpuSpec {
-            device_id: gpu_device
-                .filter(|device_id| !device_id.is_empty())
-                .map(|device_id| vec![device_id.to_string()])
-                .unwrap_or_default(),
+            device_id: if gpu_count.is_none() {
+                gpu_device
+                    .filter(|device_id| !device_id.is_empty())
+                    .map(|device_id| vec![device_id.to_string()])
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            count: gpu_count,
         }),
     })
 }
@@ -6033,7 +6042,6 @@ mod tests {
         parse_credential_pairs, placement_requirements_from_cli, plaintext_gateway_is_remote,
         provisioning_timeout_message, ready_false_condition_message, resolve_from,
         sandbox_should_persist, service_expose_status_error, service_url_for_gateway,
-        source_requests_gpu,
     };
     use crate::TEST_ENV_LOCK;
     use hyper::StatusCode;
@@ -6311,32 +6319,44 @@ mod tests {
     }
 
     #[test]
-    fn source_requests_gpu_detects_known_community_gpu_name() {
-        assert!(source_requests_gpu("nvidia-gpu"));
-        assert!(!source_requests_gpu("base"));
+    fn image_requests_gpu_detects_known_community_gpu_name() {
+        assert!(image_requests_gpu("nvidia-gpu"));
+        assert!(!image_requests_gpu("base"));
     }
 
     #[test]
     fn placement_requirements_from_cli_uses_presence_with_empty_device_ids_for_default_gpu() {
-        let request = placement_requirements_from_cli(true, None)
+        let request = placement_requirements_from_cli(true, None, None)
             .expect("placement requirements should be present");
         let gpu = request.gpu.expect("gpu request should be present");
 
         assert!(gpu.device_id.is_empty());
+        assert_eq!(gpu.count, None);
     }
 
     #[test]
     fn placement_requirements_from_cli_maps_gpu_device_to_one_device_id() {
-        let request = placement_requirements_from_cli(true, Some("0000:2d:00.0"))
+        let request = placement_requirements_from_cli(true, Some("0000:2d:00.0"), None)
             .expect("placement requirements should be present");
         let gpu = request.gpu.expect("gpu request should be present");
 
         assert_eq!(gpu.device_id, vec!["0000:2d:00.0"]);
+        assert_eq!(gpu.count, None);
+    }
+
+    #[test]
+    fn placement_requirements_from_cli_maps_gpu_count() {
+        let request = placement_requirements_from_cli(false, None, Some(2))
+            .expect("placement requirements should be present");
+        let gpu = request.gpu.expect("gpu request should be present");
+
+        assert!(gpu.device_id.is_empty());
+        assert_eq!(gpu.count, Some(2));
     }
 
     #[test]
     fn placement_requirements_from_cli_omits_placement_when_not_requested() {
-        assert!(placement_requirements_from_cli(false, Some("0")).is_none());
+        assert!(placement_requirements_from_cli(false, Some("0"), None).is_none());
     }
 
     #[test]

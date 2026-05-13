@@ -265,9 +265,11 @@ message PlacementRequirements {
 // Public GPU placement details. Device identifiers are interpreted by the
 // selected compute driver.
 message GPUSpec {
-  // Optional driver-native device identifiers. Empty means the driver chooses
-  // its default GPU assignment behavior.
+  // Optional driver-native device identifiers. Mutually exclusive with count.
+  // Empty means the driver chooses its default GPU assignment behavior.
   repeated string device_id = 1;
+  // Optional number of GPUs requested. Mutually exclusive with device_id.
+  optional uint32 count = 2;
 }
 
 // Public sandbox template mapped onto compute-driver template inputs.

@@ -1137,6 +1137,7 @@ fn driver_sandbox_spec_from_public(spec: &SandboxSpec) -> DriverSandboxSpec {
             .map(|placement| DriverPlacementRequirements {
                 gpu: placement.gpu.as_ref().map(|gpu| DriverGpuSpec {
                     device_id: gpu.device_id.clone(),
+                    count: gpu.count,
                 }),
             }),
     }
@@ -1685,6 +1686,7 @@ mod tests {
             placement: Some(PlacementRequirements {
                 gpu: Some(GpuSpec {
                     device_id: vec!["nvidia.com/gpu=0".to_string()],
+                    count: None,
                 }),
             }),
             ..Default::default()
@@ -1700,6 +1702,31 @@ mod tests {
                 .expect("driver GPU request should be present")
                 .device_id,
             vec!["nvidia.com/gpu=0".to_string()]
+        );
+    }
+
+    #[test]
+    fn driver_sandbox_spec_from_public_preserves_gpu_count() {
+        let public = SandboxSpec {
+            placement: Some(PlacementRequirements {
+                gpu: Some(GpuSpec {
+                    device_id: vec![],
+                    count: Some(2),
+                }),
+            }),
+            ..Default::default()
+        };
+
+        let driver = driver_sandbox_spec_from_public(&public);
+
+        assert_eq!(
+            driver
+                .placement
+                .expect("driver placement requirements should be present")
+                .gpu
+                .expect("driver GPU request should be present")
+                .count,
+            Some(2)
         );
     }
 
@@ -2152,7 +2179,10 @@ mod tests {
             &mut status,
             Some(&SandboxSpec {
                 placement: Some(PlacementRequirements {
-                    gpu: Some(GpuSpec { device_id: vec![] }),
+                    gpu: Some(GpuSpec {
+                        device_id: vec![],
+                        count: None,
+                    }),
                 }),
                 ..Default::default()
             }),
@@ -2413,7 +2443,10 @@ mod tests {
         let sandbox = Sandbox {
             spec: Some(SandboxSpec {
                 placement: Some(PlacementRequirements {
-                    gpu: Some(GpuSpec { device_id: vec![] }),
+                    gpu: Some(GpuSpec {
+                        device_id: vec![],
+                        count: None,
+                    }),
                 }),
                 ..Default::default()
             }),
