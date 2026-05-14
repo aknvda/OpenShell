@@ -26,6 +26,7 @@ mod compute;
 mod grpc;
 mod http;
 mod inference;
+mod memory;
 mod multiplex;
 mod persistence;
 pub(crate) mod policy_store;
@@ -100,6 +101,10 @@ pub struct ServerState {
     /// query session state to surface supervisor readiness.
     pub supervisor_sessions: Arc<supervisor_session::SupervisorSessionRegistry>,
 
+    /// Optional shared-memory store. Enabled when `OPENSHELL_MEMORY_REDIS_URL`
+    /// is configured on the gateway.
+    pub memory_store: Option<memory::MemoryStore>,
+
     /// OIDC JWKS cache for JWT validation. `None` when OIDC is not configured.
     pub oidc_cache: Option<Arc<auth::oidc::JwksCache>>,
 }
@@ -132,6 +137,7 @@ impl ServerState {
         sandbox_watch_bus: SandboxWatchBus,
         tracing_log_bus: TracingLogBus,
         supervisor_sessions: Arc<supervisor_session::SupervisorSessionRegistry>,
+        memory_store: Option<memory::MemoryStore>,
         oidc_cache: Option<Arc<auth::oidc::JwksCache>>,
     ) -> Self {
         Self {
@@ -145,6 +151,7 @@ impl ServerState {
             ssh_connections_by_sandbox: Mutex::new(HashMap::new()),
             settings_mutex: tokio::sync::Mutex::new(()),
             supervisor_sessions,
+            memory_store,
             oidc_cache,
         }
     }
@@ -190,6 +197,7 @@ pub async fn run_server(
     let sandbox_index = SandboxIndex::new();
     let sandbox_watch_bus = SandboxWatchBus::new();
     let supervisor_sessions = Arc::new(supervisor_session::SupervisorSessionRegistry::new());
+    let memory_store = memory::MemoryStore::from_env()?;
     let compute = build_compute_runtime(
         &config,
         &vm_config,
@@ -209,6 +217,7 @@ pub async fn run_server(
         sandbox_watch_bus,
         tracing_log_bus,
         supervisor_sessions,
+        memory_store,
         oidc_cache,
     ));
 

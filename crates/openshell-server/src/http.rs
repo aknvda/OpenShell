@@ -66,12 +66,16 @@ async fn render_metrics(State(handle): State<PrometheusHandle>) -> impl IntoResp
 
 /// Create the HTTP router.
 pub fn http_router(state: Arc<crate::ServerState>) -> Router {
-    crate::ws_tunnel::router(state.clone())
-        .merge(crate::auth::router(state.clone()))
-        .layer(middleware::from_fn_with_state(
-            state,
-            sandbox_service_routing_first,
-        ))
+    let router = crate::ws_tunnel::router(state.clone()).merge(crate::auth::router(state.clone()));
+    let router = if state.memory_store.is_some() {
+        router.merge(crate::memory::router(state.clone()))
+    } else {
+        router
+    };
+    router.layer(middleware::from_fn_with_state(
+        state,
+        sandbox_service_routing_first,
+    ))
 }
 
 /// Create the plaintext loopback-only router for browser service endpoints.

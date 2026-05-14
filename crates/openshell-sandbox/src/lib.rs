@@ -13,6 +13,7 @@ mod identity;
 pub mod l7;
 pub mod log_push;
 pub mod mechanistic_mapper;
+mod memory_local;
 pub mod opa;
 mod policy;
 mod policy_local;
@@ -342,6 +343,9 @@ pub async fn run_sandbox(
         openshell_endpoint.clone(),
         sandbox_name_for_agg.clone().or_else(|| sandbox_id.clone()),
     ));
+    let memory_local_ctx = Arc::new(memory_local::MemoryLocalContext::new(
+        openshell_endpoint.clone(),
+    ));
 
     // Validate that the required "sandbox" user exists in this image.
     // All sandbox images must include this user for privilege dropping.
@@ -611,6 +615,7 @@ pub async fn run_sandbox(
             inference_ctx,
             Some(provider_credentials.clone()),
             Some(policy_local_ctx.clone()),
+            Some(memory_local_ctx.clone()),
             denial_tx,
         )
         .await?;

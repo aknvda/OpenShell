@@ -99,6 +99,7 @@ bytes = "1"
 pin-project-lite = "0.2"
 tokio-stream = "0.1"
 url = "2"
+redis = "0.27"
 
 # Database
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "sqlite", "migrate"] }
