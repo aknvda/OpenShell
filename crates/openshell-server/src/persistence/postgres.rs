@@ -85,7 +85,7 @@ ON CONFLICT (object_type, name) WHERE name IS NOT NULL DO UPDATE SET
         payload: &[u8],
         labels: Option<&str>,
     ) -> PersistenceResult<()> {
-        let now_ms = current_time_ms()?;
+        let now_ms = current_time_ms();
         let labels_jsonb: Option<serde_json::Value> = labels
             .map(serde_json::from_str)
             .transpose()
