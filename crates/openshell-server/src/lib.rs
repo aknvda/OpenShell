@@ -101,7 +101,7 @@ pub struct ServerState {
     /// query session state to surface supervisor readiness.
     pub supervisor_sessions: Arc<supervisor_session::SupervisorSessionRegistry>,
 
-    /// Optional shared-memory store. Enabled when `OPENSHELL_MEMORY_REDIS_URL`
+    /// Optional shared-memory store. Enabled when an OpenShell memory backend
     /// is configured on the gateway.
     pub memory_store: Option<memory::MemoryStore>,
 

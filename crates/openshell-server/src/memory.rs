@@ -3,9 +3,9 @@
 
 //! Shared agent memory HTTP surface.
 //!
-//! The first implementation keeps Redis behind a store boundary and exposes an
-//! agent-neutral HTTP contract. Agent sandboxes call this service; they never
-//! receive Redis credentials directly.
+//! The first implementation exposes an agent-neutral HTTP contract and dispatches
+//! persistence through a backend-neutral store driver. Agent sandboxes call this
+//! service; they never receive backend credentials directly.
 
 use axum::{
     Json, Router,
@@ -14,6 +14,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
+use futures::future::{BoxFuture, FutureExt};
 use openshell_core::{Error, Result};
 use redis::streams::StreamRangeReply;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,9 @@ use tokio::task;
 
 const MAX_QUERY_LIMIT: usize = 100;
 const DEFAULT_QUERY_LIMIT: usize = 20;
+const MEMORY_BACKEND_REDIS: &str = "redis";
+const MEMORY_BACKEND_IN_MEMORY: &str = "in-memory";
+const REGISTERED_MEMORY_BACKENDS: &[&str] = &[MEMORY_BACKEND_REDIS, MEMORY_BACKEND_IN_MEMORY];
 
 #[derive(Debug, thiserror::Error)]
 enum MemoryError {
@@ -45,13 +49,57 @@ impl From<MemoryError> for Error {
 
 #[derive(Debug, Clone)]
 pub struct MemoryStore {
-    backend: MemoryBackend,
+    driver: Arc<dyn MemoryStoreDriver>,
 }
 
-#[derive(Debug, Clone)]
-enum MemoryBackend {
-    Redis(RedisMemoryStore),
-    InMemory(InMemoryMemoryStore),
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct MemoryStoreCapabilities {
+    pub backend: &'static str,
+    pub durable: bool,
+    pub query: bool,
+    pub pull_subscriptions: bool,
+    pub acknowledgements: bool,
+}
+
+trait MemoryStoreDriver: std::fmt::Debug + Send + Sync {
+    fn backend_name(&self) -> &'static str;
+
+    fn capabilities(&self) -> MemoryStoreCapabilities {
+        MemoryStoreCapabilities {
+            backend: self.backend_name(),
+            durable: true,
+            query: true,
+            pull_subscriptions: true,
+            acknowledgements: true,
+        }
+    }
+
+    fn publish(
+        &self,
+        event: MemoryEvent,
+    ) -> BoxFuture<'_, std::result::Result<MemoryEvent, MemoryError>>;
+
+    fn query(
+        &self,
+        query: QueryMemoryEventsRequest,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>>;
+
+    fn create_subscription(
+        &self,
+        subscription: MemorySubscription,
+    ) -> BoxFuture<'_, std::result::Result<(), MemoryError>>;
+
+    fn poll_subscription(
+        &self,
+        subscription_id: String,
+        limit: usize,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>>;
+
+    fn ack_events(
+        &self,
+        subscription_id: String,
+        event_ids: Vec<String>,
+    ) -> BoxFuture<'_, std::result::Result<usize, MemoryError>>;
 }
 
 #[derive(Debug, Clone)]
@@ -307,62 +355,77 @@ fn validate_event_request(request: &PublishMemoryEventRequest) -> std::result::R
 impl MemoryStore {
     #[must_use]
     pub fn in_memory() -> Self {
+        Self::from_driver(InMemoryMemoryStore::default())
+    }
+
+    fn from_driver(driver: impl MemoryStoreDriver + 'static) -> Self {
         Self {
-            backend: MemoryBackend::InMemory(InMemoryMemoryStore::default()),
+            driver: Arc::new(driver),
         }
     }
 
     pub fn from_env() -> Result<Option<Self>> {
         let backend = std::env::var("OPENSHELL_MEMORY_BACKEND").unwrap_or_default();
         let redis_url = std::env::var("OPENSHELL_MEMORY_REDIS_URL").unwrap_or_default();
+        Self::from_env_values(&backend, &redis_url)
+    }
+
+    fn from_env_values(backend: &str, redis_url: &str) -> Result<Option<Self>> {
+        let backend = backend.trim();
+        let redis_url = redis_url.trim();
         if backend.trim().is_empty() && redis_url.trim().is_empty() {
             return Ok(None);
         }
-        if !backend.trim().is_empty() && backend.trim() != "redis" {
-            return Err(Error::config(
-                "OPENSHELL_MEMORY_BACKEND must be 'redis' when shared memory is enabled",
-            ));
+        let selected_backend = if backend.is_empty() {
+            MEMORY_BACKEND_REDIS
+        } else {
+            backend
+        };
+        match selected_backend {
+            MEMORY_BACKEND_REDIS => {
+                if redis_url.is_empty() {
+                    return Err(Error::config(
+                        "OPENSHELL_MEMORY_REDIS_URL is required when OPENSHELL_MEMORY_BACKEND=redis",
+                    ));
+                }
+                let client = redis::Client::open(redis_url)
+                    .map_err(|err| Error::config(format!("invalid Redis URL: {err}")))?;
+                Ok(Some(Self::from_driver(RedisMemoryStore { client })))
+            }
+            MEMORY_BACKEND_IN_MEMORY => Ok(Some(Self::in_memory())),
+            unsupported => Err(Error::config(format!(
+                "unsupported OPENSHELL_MEMORY_BACKEND '{unsupported}'. Registered memory backends: {}",
+                REGISTERED_MEMORY_BACKENDS.join(", ")
+            ))),
         }
-        if redis_url.trim().is_empty() {
-            return Err(Error::config(
-                "OPENSHELL_MEMORY_REDIS_URL is required when shared memory is enabled",
-            ));
-        }
-        let client = redis::Client::open(redis_url.trim())
-            .map_err(|err| Error::config(format!("invalid Redis URL: {err}")))?;
-        Ok(Some(Self {
-            backend: MemoryBackend::Redis(RedisMemoryStore { client }),
-        }))
+    }
+
+    #[must_use]
+    pub fn backend_name(&self) -> &'static str {
+        self.driver.backend_name()
+    }
+
+    #[must_use]
+    pub fn capabilities(&self) -> MemoryStoreCapabilities {
+        self.driver.capabilities()
     }
 
     async fn publish(&self, event: MemoryEvent) -> std::result::Result<MemoryEvent, MemoryError> {
-        match &self.backend {
-            MemoryBackend::Redis(store) => store.publish(event).await,
-            MemoryBackend::InMemory(store) => store.publish(event),
-        }
+        self.driver.publish(event).await
     }
 
     async fn query(
         &self,
         query: QueryMemoryEventsRequest,
     ) -> std::result::Result<Vec<MemoryEvent>, MemoryError> {
-        match &self.backend {
-            MemoryBackend::Redis(store) => store.query(query).await,
-            MemoryBackend::InMemory(store) => Ok(store.query(&query)),
-        }
+        self.driver.query(query).await
     }
 
     async fn create_subscription(
         &self,
         subscription: MemorySubscription,
     ) -> std::result::Result<(), MemoryError> {
-        match &self.backend {
-            MemoryBackend::Redis(store) => store.create_subscription(subscription).await,
-            MemoryBackend::InMemory(store) => {
-                store.create_subscription(subscription);
-                Ok(())
-            }
-        }
+        self.driver.create_subscription(subscription).await
     }
 
     async fn poll_subscription(
@@ -370,10 +433,7 @@ impl MemoryStore {
         subscription_id: String,
         limit: usize,
     ) -> std::result::Result<Vec<MemoryEvent>, MemoryError> {
-        match &self.backend {
-            MemoryBackend::Redis(store) => store.poll_subscription(subscription_id, limit).await,
-            MemoryBackend::InMemory(store) => store.poll_subscription(&subscription_id, limit),
-        }
+        self.driver.poll_subscription(subscription_id, limit).await
     }
 
     async fn ack_events(
@@ -381,10 +441,64 @@ impl MemoryStore {
         subscription_id: String,
         event_ids: Vec<String>,
     ) -> std::result::Result<usize, MemoryError> {
-        match &self.backend {
-            MemoryBackend::Redis(store) => store.ack_events(subscription_id, event_ids).await,
-            MemoryBackend::InMemory(store) => store.ack_events(&subscription_id, event_ids),
+        self.driver.ack_events(subscription_id, event_ids).await
+    }
+}
+
+impl MemoryStoreDriver for InMemoryMemoryStore {
+    fn backend_name(&self) -> &'static str {
+        MEMORY_BACKEND_IN_MEMORY
+    }
+
+    fn capabilities(&self) -> MemoryStoreCapabilities {
+        MemoryStoreCapabilities {
+            backend: self.backend_name(),
+            durable: false,
+            query: true,
+            pull_subscriptions: true,
+            acknowledgements: true,
         }
+    }
+
+    fn publish(
+        &self,
+        event: MemoryEvent,
+    ) -> BoxFuture<'_, std::result::Result<MemoryEvent, MemoryError>> {
+        async move { InMemoryMemoryStore::publish(self, event) }.boxed()
+    }
+
+    fn query(
+        &self,
+        query: QueryMemoryEventsRequest,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>> {
+        async move { Ok(InMemoryMemoryStore::query(self, &query)) }.boxed()
+    }
+
+    fn create_subscription(
+        &self,
+        subscription: MemorySubscription,
+    ) -> BoxFuture<'_, std::result::Result<(), MemoryError>> {
+        async move {
+            InMemoryMemoryStore::create_subscription(self, subscription);
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn poll_subscription(
+        &self,
+        subscription_id: String,
+        limit: usize,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>> {
+        async move { InMemoryMemoryStore::poll_subscription(self, &subscription_id, limit) }.boxed()
+    }
+
+    fn ack_events(
+        &self,
+        subscription_id: String,
+        event_ids: Vec<String>,
+    ) -> BoxFuture<'_, std::result::Result<usize, MemoryError>> {
+        async move { InMemoryMemoryStore::ack_events(self, &subscription_id, event_ids) }.boxed()
     }
 }
 
@@ -471,6 +585,49 @@ impl InMemoryMemoryStore {
         let before = set.len();
         set.extend(event_ids);
         Ok(set.len().saturating_sub(before))
+    }
+}
+
+impl MemoryStoreDriver for RedisMemoryStore {
+    fn backend_name(&self) -> &'static str {
+        MEMORY_BACKEND_REDIS
+    }
+
+    fn publish(
+        &self,
+        event: MemoryEvent,
+    ) -> BoxFuture<'_, std::result::Result<MemoryEvent, MemoryError>> {
+        RedisMemoryStore::publish(self, event).boxed()
+    }
+
+    fn query(
+        &self,
+        query: QueryMemoryEventsRequest,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>> {
+        RedisMemoryStore::query(self, query).boxed()
+    }
+
+    fn create_subscription(
+        &self,
+        subscription: MemorySubscription,
+    ) -> BoxFuture<'_, std::result::Result<(), MemoryError>> {
+        RedisMemoryStore::create_subscription(self, subscription).boxed()
+    }
+
+    fn poll_subscription(
+        &self,
+        subscription_id: String,
+        limit: usize,
+    ) -> BoxFuture<'_, std::result::Result<Vec<MemoryEvent>, MemoryError>> {
+        RedisMemoryStore::poll_subscription(self, subscription_id, limit).boxed()
+    }
+
+    fn ack_events(
+        &self,
+        subscription_id: String,
+        event_ids: Vec<String>,
+    ) -> BoxFuture<'_, std::result::Result<usize, MemoryError>> {
+        RedisMemoryStore::ack_events(self, subscription_id, event_ids).boxed()
     }
 }
 
@@ -765,6 +922,17 @@ mod tests {
     #[tokio::test]
     async fn in_memory_store_publishes_queries_polls_and_acks() {
         let store = MemoryStore::in_memory();
+        assert_eq!(store.backend_name(), MEMORY_BACKEND_IN_MEMORY);
+        assert_eq!(
+            store.capabilities(),
+            MemoryStoreCapabilities {
+                backend: MEMORY_BACKEND_IN_MEMORY,
+                durable: false,
+                query: true,
+                pull_subscriptions: true,
+                acknowledgements: true,
+            }
+        );
         let event = store
             .publish(test_event("project.convention.updated", "testing"))
             .await
@@ -819,6 +987,27 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn memory_store_factory_selects_registered_backends() {
+        assert!(MemoryStore::from_env_values("", "").unwrap().is_none());
+
+        let in_memory = MemoryStore::from_env_values(MEMORY_BACKEND_IN_MEMORY, "")
+            .unwrap()
+            .unwrap();
+        assert_eq!(in_memory.backend_name(), MEMORY_BACKEND_IN_MEMORY);
+
+        let missing_redis_url = MemoryStore::from_env_values(MEMORY_BACKEND_REDIS, "")
+            .unwrap_err()
+            .to_string();
+        assert!(missing_redis_url.contains("OPENSHELL_MEMORY_REDIS_URL is required"));
+
+        let unsupported = MemoryStore::from_env_values("vendor-bluefield", "")
+            .unwrap_err()
+            .to_string();
+        assert!(unsupported.contains("unsupported OPENSHELL_MEMORY_BACKEND 'vendor-bluefield'"));
+        assert!(unsupported.contains("redis, in-memory"));
     }
 
     #[test]
